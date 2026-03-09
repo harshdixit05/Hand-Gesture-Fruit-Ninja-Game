@@ -1,0 +1,559 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Hand Slash — Finger Blade Game</title>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Rajdhani:wght@300;500;700&display=swap" rel="stylesheet">
+<style>
+* { margin:0; padding:0; box-sizing:border-box; }
+body { background:#000; overflow:hidden; font-family:'Rajdhani',sans-serif; user-select:none; }
+#gameContainer { position:relative; width:100vw; height:100vh; }
+#videoEl {
+  position:absolute; inset:0; width:100%; height:100%;
+  object-fit:cover; transform:scaleX(-1); opacity:0.28;
+}
+#overlay {
+  position:absolute; inset:0;
+  background:linear-gradient(135deg,rgba(0,0,20,0.5),rgba(0,10,30,0.4));
+  pointer-events:none;
+}
+#gameCanvas { position:absolute; inset:0; width:100%; height:100%; }
+
+#hud {
+  position:absolute; top:0; left:0; right:0;
+  padding:16px 28px; display:flex; align-items:center; justify-content:space-between;
+  background:linear-gradient(180deg,rgba(0,0,0,0.78) 0%,transparent 100%);
+  z-index:10; pointer-events:none;
+}
+.hud-label { font-size:0.58rem; letter-spacing:0.2em; color:rgba(255,255,255,0.38); text-transform:uppercase; font-family:'Orbitron',monospace; }
+.hud-value { font-family:'Orbitron',monospace; font-size:2rem; font-weight:900; line-height:1; }
+#scoreVal { color:#ffd700; text-shadow:0 0 20px rgba(255,215,0,0.9); }
+#comboVal { color:#ff6b35; text-shadow:0 0 20px rgba(255,107,53,0.9); }
+#livesVal { font-size:1.4rem; letter-spacing:4px; }
+
+.screen {
+  position:absolute; inset:0; display:flex; flex-direction:column;
+  align-items:center; justify-content:center; z-index:20; transition:opacity 0.4s;
+}
+.screen.hidden { opacity:0; pointer-events:none; }
+#startScreen { background:radial-gradient(ellipse at center,rgba(0,20,60,0.96),rgba(0,0,0,0.98) 70%); }
+.game-title {
+  font-family:'Orbitron',monospace; font-size:clamp(2.5rem,8vw,5rem);
+  font-weight:900; color:#fff; text-align:center; letter-spacing:0.05em; line-height:1;
+  text-shadow:0 0 40px rgba(255,215,0,0.6),0 0 80px rgba(255,100,0,0.3);
+}
+.game-title span {
+  background:linear-gradient(135deg,#ffd700,#ff6b35);
+  -webkit-background-clip:text; -webkit-text-fill-color:transparent; background-clip:text;
+}
+.subtitle { font-size:0.7rem; color:rgba(255,255,255,0.42); letter-spacing:0.3em; text-transform:uppercase; margin-top:12px; font-family:'Orbitron',monospace; }
+.instructions { margin-top:32px; display:grid; grid-template-columns:repeat(3,1fr); gap:14px; max-width:560px; padding:0 20px; }
+.instruction-card { background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.1); border-radius:12px; padding:14px; text-align:center; }
+.instr-icon { font-size:1.8rem; margin-bottom:6px; }
+.instr-title { font-size:0.72rem; font-weight:700; color:#ffd700; }
+.instr-desc { font-size:0.62rem; color:rgba(255,255,255,0.48); margin-top:4px; line-height:1.4; }
+.start-btn {
+  margin-top:32px; padding:15px 46px;
+  background:linear-gradient(135deg,#ffd700,#ff6b35);
+  border:none; border-radius:50px; font-family:'Orbitron',monospace;
+  font-size:1rem; font-weight:700; color:#000; cursor:pointer; letter-spacing:0.1em;
+  transition:all 0.2s; box-shadow:0 0 30px rgba(255,215,0,0.4); pointer-events:all;
+}
+.start-btn:hover { transform:scale(1.05); box-shadow:0 0 50px rgba(255,215,0,0.7); }
+.camera-status { margin-top:16px; font-size:0.66rem; color:rgba(255,255,255,0.38); font-family:'Orbitron',monospace; }
+.sdot { display:inline-block; width:6px; height:6px; border-radius:50%; background:#ff4444; margin-right:6px; vertical-align:middle; animation:blink 1s infinite; }
+.sdot.on { background:#00ff88; animation:none; }
+@keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.2} }
+#gameOverScreen { background:radial-gradient(ellipse at center,rgba(40,0,0,0.97),rgba(0,0,0,0.99) 70%); }
+.go-title { font-family:'Orbitron',monospace; font-size:clamp(3rem,10vw,6rem); font-weight:900; color:#ff4444; text-shadow:0 0 40px rgba(255,68,68,0.8); }
+.go-score { font-family:'Orbitron',monospace; font-size:1.4rem; color:#ffd700; margin-top:16px; }
+.go-best { font-size:0.75rem; color:rgba(255,255,255,0.38); font-family:'Orbitron',monospace; margin-top:8px; }
+#fingerCursor {
+  position:absolute; width:38px; height:38px;
+  border:3px solid rgba(255,215,0,0.95); border-radius:50%;
+  pointer-events:none; z-index:15; transform:translate(-50%,-50%);
+  box-shadow:0 0 18px rgba(255,215,0,0.7); display:none;
+  transition:border-color 0.08s,box-shadow 0.08s,width 0.08s,height 0.08s;
+}
+#fingerCursor.slashing { border-color:#ff4444; box-shadow:0 0 28px rgba(255,68,68,0.9); width:24px; height:24px; }
+#comboDisplay { position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); pointer-events:none; z-index:12; opacity:0; text-align:center; }
+#comboDisplay.show { animation:comboPop 0.85s forwards; }
+@keyframes comboPop {
+  0%{transform:translate(-50%,-50%) scale(0.4);opacity:0}
+  30%{transform:translate(-50%,-50%) scale(1.35);opacity:1}
+  70%{transform:translate(-50%,-50%) scale(1.1);opacity:1}
+  100%{transform:translate(-50%,-50%) scale(1);opacity:0}
+}
+#countdown { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; z-index:18; pointer-events:none; opacity:0; }
+.countdown-num { font-family:'Orbitron',monospace; font-size:18vw; font-weight:900; color:#fff; text-shadow:0 0 60px rgba(255,215,0,0.9); }
+@keyframes shake {
+  0%,100%{transform:translateX(0)} 20%{transform:translateX(-12px)}
+  40%{transform:translateX(12px)} 60%{transform:translateX(-8px)} 80%{transform:translateX(8px)}
+}
+</style>
+</head>
+<body>
+<div id="gameContainer">
+  <video id="videoEl" autoplay muted playsinline></video>
+  <div id="overlay"></div>
+  <canvas id="gameCanvas"></canvas>
+
+  <div id="hud">
+    <div><div class="hud-label">Score</div><div class="hud-value" id="scoreVal">0</div></div>
+    <div><div class="hud-label">Lives</div><div class="hud-value" id="livesVal">❤️❤️❤️</div></div>
+    <div><div class="hud-label">Combo</div><div class="hud-value" id="comboVal">x1</div></div>
+  </div>
+
+  <div id="fingerCursor"></div>
+  <div id="comboDisplay"></div>
+  <div id="countdown"><div class="countdown-num" id="countdownNum"></div></div>
+
+  <div class="screen" id="startScreen">
+    <div class="game-title">HAND<br><span>SLASH</span></div>
+    <div class="subtitle">Finger Blade · Real-time Detection</div>
+    <div class="instructions">
+      <div class="instruction-card"><div class="instr-icon">☝️</div><div class="instr-title">Point</div><div class="instr-desc">Index finger = your blade</div></div>
+      <div class="instruction-card"><div class="instr-icon">🍉</div><div class="instr-title">Slash</div><div class="instr-desc">Swipe through fruits flying up</div></div>
+      <div class="instruction-card"><div class="instr-icon">💣</div><div class="instr-title">Dodge</div><div class="instr-desc">Avoid bombs — lose a life!</div></div>
+    </div>
+    <button class="start-btn" onclick="startGame()">START GAME</button>
+    <div class="camera-status"><span class="sdot" id="camDot"></span><span id="camStatus">Initializing camera...</span></div>
+  </div>
+
+  <div class="screen hidden" id="gameOverScreen">
+    <div class="go-title">GAME OVER</div>
+    <div class="go-score">Score: <span id="finalScore">0</span></div>
+    <div class="go-best">Best: <span id="bestScore">0</span></div>
+    <button class="start-btn" style="margin-top:28px" onclick="startGame()">PLAY AGAIN</button>
+  </div>
+</div>
+
+<script>
+const video  = document.getElementById('videoEl');
+const canvas = document.getElementById('gameCanvas');
+const ctx    = canvas.getContext('2d');
+const cursor = document.getElementById('fingerCursor');
+
+let W, H;
+function resize() {
+  W = canvas.width  = window.innerWidth;
+  H = canvas.height = window.innerHeight;
+}
+resize();
+window.addEventListener('resize', resize);
+
+// ── STATE ─────────────────────────────────────────────────────
+let gameState = 'start';
+let score = 0, combo = 1, lives = 3, bestScore = 0;
+let comboTimer = null;
+let floatingTexts = [], fruits = [], particles = [];
+let frameId = null, spawnTimer = 0, gameTime = 0, lastTime = 0;
+let difficulty = 1;
+
+// ── FINGER ────────────────────────────────────────────────────
+let fingerX = -999, fingerY = -999;
+let prevFX  = -999, prevFY  = -999;
+let fingerTrail = [];
+let fingerSpeed = 0;
+let handDetected = false;
+let rawX = -1, rawY = -1;
+const SMOOTH = 0.5;
+
+// ── MEDIAPIPE ─────────────────────────────────────────────────
+let handsModel = null, mpCamera = null, cameraReady = false;
+
+async function initCamera() {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { width:{ideal:1280}, height:{ideal:720}, facingMode:'user' }
+    });
+    video.srcObject = stream;
+
+    handsModel = new Hands({
+      locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}`
+    });
+    handsModel.setOptions({
+      maxNumHands: 1, modelComplexity: 1,
+      minDetectionConfidence: 0.72, minTrackingConfidence: 0.55
+    });
+    handsModel.onResults(onHandResults);
+
+    mpCamera = new Camera(video, {
+      onFrame: async () => { if (handsModel) await handsModel.send({ image: video }); },
+      width: 1280, height: 720
+    });
+    await mpCamera.start();
+
+    cameraReady = true;
+    document.getElementById('camDot').classList.add('on');
+    document.getElementById('camStatus').textContent = 'Camera ready — show your hand!';
+  } catch(e) {
+    document.getElementById('camStatus').textContent = 'Camera error: ' + e.message;
+  }
+}
+
+function onHandResults(results) {
+  if (!results.multiHandLandmarks || !results.multiHandLandmarks.length) {
+    handDetected = false;
+    cursor.style.display = 'none';
+    return;
+  }
+  handDetected = true;
+  cursor.style.display = 'block';
+
+  const lm = results.multiHandLandmarks[0];
+  const tipX = (1 - lm[8].x) * W;
+  const tipY = lm[8].y * H;
+
+  if (rawX < 0) { rawX = tipX; rawY = tipY; }
+  rawX += SMOOTH * (tipX - rawX);
+  rawY += SMOOTH * (tipY - rawY);
+
+  prevFX = fingerX; prevFY = fingerY;
+  fingerX = rawX;   fingerY = rawY;
+
+  const dx = fingerX - prevFX, dy = fingerY - prevFY;
+  fingerSpeed = Math.sqrt(dx*dx + dy*dy);
+
+  fingerTrail.push({ x:fingerX, y:fingerY, t:Date.now(), speed:fingerSpeed });
+  if (fingerTrail.length > 22) fingerTrail.shift();
+
+  cursor.style.left = fingerX + 'px';
+  cursor.style.top  = fingerY + 'px';
+  cursor.classList.toggle('slashing', fingerSpeed > 18);
+
+  if (gameState === 'playing') checkSlash();
+}
+
+// ── GAME ──────────────────────────────────────────────────────
+async function startGame() {
+  if (!cameraReady) { alert('Camera not ready yet!'); return; }
+  document.getElementById('startScreen').classList.add('hidden');
+  document.getElementById('gameOverScreen').classList.add('hidden');
+
+  score = 0; combo = 1; lives = 3;
+  fruits = []; particles = []; floatingTexts = [];
+  gameTime = 0; difficulty = 1; spawnTimer = 9999; // spawn immediately
+  updateHUD();
+
+  gameState = 'countdown';
+  await doCountdown(3);
+  gameState = 'playing';
+  lastTime = performance.now();
+  if (frameId) cancelAnimationFrame(frameId);
+  gameLoop(lastTime);
+}
+
+function doCountdown(from) {
+  return new Promise(resolve => {
+    const el = document.getElementById('countdown');
+    const num = document.getElementById('countdownNum');
+    let n = from;
+    el.style.opacity = '1';
+    function tick() {
+      num.textContent = n > 0 ? n : 'GO!';
+      num.style.animation = 'none'; void num.offsetWidth;
+      num.style.animation = 'comboPop 0.8s forwards';
+      if (n <= 0) { setTimeout(() => { el.style.opacity='0'; resolve(); }, 650); return; }
+      n--; setTimeout(tick, 900);
+    }
+    tick();
+  });
+}
+
+function gameLoop(ts) {
+  const dt = Math.min((ts - lastTime) / 1000, 0.05);
+  lastTime = ts;
+  gameTime += dt;
+  difficulty = 1 + Math.min(gameTime / 50, 2.2);
+
+  ctx.clearRect(0, 0, W, H);
+
+  spawnTimer += dt;
+  const interval = Math.max(0.9, 1.7 - (difficulty-1)*0.15);
+  if (spawnTimer >= interval) {
+    spawnFruit();
+    if (Math.random() < 0.07 + (difficulty-1)*0.025) spawnBomb();
+    spawnTimer = 0;
+  }
+
+  updateFruits(dt);
+  drawSlashTrail();
+  updateParticles(dt);
+  drawFloatingTexts(dt);
+
+  frameId = requestAnimationFrame(gameLoop);
+}
+
+// ── FRUIT PHYSICS ─────────────────────────────────────────────
+// Key formula: to reach height h from bottom, need vy = sqrt(2 * gravity * h)
+// We want fruits to reach at least H*0.5 (center) → vy = sqrt(2 * 460 * H*0.55) 
+// For H=768: vy = sqrt(2*460*422) ≈ 623 px/s  — this is our base
+
+const GRAVITY = 460; // px/s²
+
+const FRUIT_TYPES = [
+  { emoji:'🍉', pts:10, juice:'#ff6b8a', r:78 },
+  { emoji:'🍊', pts:8,  juice:'#ffb347', r:70 },
+  { emoji:'🍋', pts:8,  juice:'#ffe066', r:66 },
+  { emoji:'🍎', pts:10, juice:'#ff6666', r:70 },
+  { emoji:'🍇', pts:15, juice:'#c39bd3', r:72 },
+  { emoji:'🥝', pts:12, juice:'#a8f060', r:66 },
+  { emoji:'🍓', pts:10, juice:'#f1948a', r:66 },
+  { emoji:'🍑', pts:8,  juice:'#f7dc6f', r:70 },
+  { emoji:'🍍', pts:20, juice:'#f9e79f', r:78 },
+  { emoji:'🫐', pts:15, juice:'#85c1e9', r:64 },
+];
+
+function spawnFruit() {
+  const type = FRUIT_TYPES[Math.floor(Math.random() * FRUIT_TYPES.length)];
+  const r = type.r;
+  const x = r + 40 + Math.random() * (W - 2*r - 80);
+
+  // ── CRITICAL FIX ──────────────────────────────────────────────
+  // Calculate launch speed so fruit reaches 25%–65% height of screen
+  // h = targetY from bottom = H * fraction
+  // vy_needed = sqrt(2 * GRAVITY * h)
+  const minFrac = 0.40; // reaches at least 40% up from bottom
+  const maxFrac = 0.70; // reaches up to 70% up from bottom  
+  const frac = minFrac + Math.random() * (maxFrac - minFrac);
+  const targetH = H * frac;                          // pixels above launch point
+  const baseVY  = Math.sqrt(2 * GRAVITY * targetH);  // exact speed needed
+
+  // Slight speed boost for difficulty
+  const vy = -(baseVY * (1 + (difficulty-1) * 0.06));
+
+  const angle = -Math.PI/2 + (Math.random()-0.5)*0.55;
+  const vx    = Math.tan(angle - (-Math.PI/2)) * Math.abs(vy) * 0.18;
+
+  fruits.push({
+    ...type, x,
+    y: H + r,          // start just below screen bottom
+    vx, vy,
+    rot: Math.random() * Math.PI*2,
+    rotV: (Math.random()-0.5)*3,
+    sliced:false, slicedTimer:0,
+    isBomb:false, alpha:1,
+    half1X:0,half1Y:0,half2X:0,half2Y:0,
+    half1Vx:0,half1Vy:0,half2Vx:0,half2Vy:0,
+  });
+}
+
+function spawnBomb() {
+  const x = 80 + Math.random()*(W-160);
+  const targetH = H * (0.35 + Math.random()*0.3);
+  const vy = -Math.sqrt(2 * GRAVITY * targetH);
+  fruits.push({
+    emoji:'💣', pts:0, juice:'#888', r:64,
+    x, y: H+70, vx:(Math.random()-0.5)*60, vy,
+    rot:0, rotV:(Math.random()-0.5)*2,
+    sliced:false, slicedTimer:0,
+    isBomb:true, alpha:1,
+    half1X:0,half1Y:0,half2X:0,half2Y:0,
+    half1Vx:0,half1Vy:0,half2Vx:0,half2Vy:0,
+  });
+}
+
+function updateFruits(dt) {
+  for (let i = fruits.length-1; i >= 0; i--) {
+    const f = fruits[i];
+    if (!f.sliced) {
+      f.vy  += GRAVITY * dt;
+      f.x   += f.vx * dt;
+      f.y   += f.vy * dt;
+      f.rot += f.rotV * dt;
+
+      if (f.y > H + f.r + 90) {
+        if (!f.isBomb) { loseLife(); showMiss(f.x, H-80); }
+        fruits.splice(i,1); continue;
+      }
+    } else {
+      f.slicedTimer += dt;
+      f.alpha = Math.max(0, 1 - f.slicedTimer*2.2);
+      f.half1X += f.half1Vx*dt; f.half1Y += f.half1Vy*dt;
+      f.half2X += f.half2Vx*dt; f.half2Y += f.half2Vy*dt;
+      f.half1Vy += GRAVITY*dt*0.6; f.half2Vy += GRAVITY*dt*0.6;
+      if (f.slicedTimer > 0.65) { fruits.splice(i,1); continue; }
+    }
+    drawFruit(f);
+  }
+}
+
+function drawFruit(f) {
+  ctx.save();
+  ctx.globalAlpha = f.alpha;
+
+  if (!f.sliced) {
+    // Shadow
+    ctx.save();
+    ctx.globalAlpha = f.alpha * 0.18;
+    ctx.beginPath();
+    ctx.ellipse(f.x+8, f.y+12, f.r*0.72, f.r*0.26, 0, 0, Math.PI*2);
+    ctx.fillStyle = '#000'; ctx.fill();
+    ctx.restore();
+
+    // Emoji — font size = 1.9× radius
+    ctx.save();
+    ctx.translate(f.x, f.y); ctx.rotate(f.rot);
+    ctx.font = `${f.r * 1.9}px serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(f.emoji, 0, 0);
+    ctx.restore();
+
+    // Faint hitbox glow
+    ctx.beginPath();
+    ctx.arc(f.x, f.y, f.r+5, 0, Math.PI*2);
+    ctx.strokeStyle = 'rgba(255,255,255,0.07)';
+    ctx.lineWidth = 3; ctx.stroke();
+
+  } else {
+    ['half1','half2'].forEach((h,idx) => {
+      ctx.save();
+      ctx.translate(f[h+'X'], f[h+'Y']);
+      ctx.rotate(f.rot + (idx===0 ? -0.55 : 0.55));
+      ctx.font = `${f.r*1.3}px serif`;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.globalAlpha = f.alpha;
+      ctx.fillText(f.emoji, 0, 0);
+      ctx.restore();
+    });
+    ctx.beginPath();
+    ctx.arc(f.half1X, f.half1Y, f.r*0.38, 0, Math.PI*2);
+    ctx.fillStyle = f.juice+'99'; ctx.fill();
+  }
+  ctx.restore();
+}
+
+// ── SLASH ─────────────────────────────────────────────────────
+function checkSlash() {
+  if (fingerSpeed < 9 || prevFX < 0) return;
+  for (let i = fruits.length-1; i >= 0; i--) {
+    const f = fruits[i];
+    if (f.sliced) continue;
+    if (Math.hypot(fingerX-f.x, fingerY-f.y) < f.r*1.25) sliceFruit(f);
+  }
+}
+
+function sliceFruit(f) {
+  f.sliced = true;
+  f.half1X = f.x; f.half1Y = f.y;
+  f.half2X = f.x; f.half2Y = f.y;
+
+  if (f.isBomb) {
+    f.half1Vx=-90; f.half1Vy=-130; f.half2Vx=90; f.half2Vy=-130;
+    spawnParticles(f.x, f.y, '#ff4444', 28);
+    loseLife(); shakeScreen(); return;
+  }
+
+  f.half1Vx = (fingerX-prevFX)*0.4 - 70;
+  f.half1Vy = (fingerY-prevFY)*0.4 - 90;
+  f.half2Vx = (fingerX-prevFX)*0.4 + 70;
+  f.half2Vy = (fingerY-prevFY)*0.4 - 90;
+
+  spawnParticles(f.x, f.y, f.juice, 20);
+
+  const pts = f.pts * combo;
+  score += pts; combo = Math.min(combo+1, 10);
+  clearTimeout(comboTimer);
+  comboTimer = setTimeout(()=>{ combo=Math.max(1,combo-1); updateHUD(); }, 2500);
+
+  floatingTexts.push({
+    x:f.x, y:f.y-f.r-12,
+    text:'+'+pts+(combo>2?` ×${combo}`:''),
+    color:combo>5?'#ff6b35':combo>2?'#ffd700':'#fff',
+    alpha:1, vy:-95, size:combo>3?34:26, life:0
+  });
+
+  if (combo >= 3) showComboPopup(combo);
+  updateHUD();
+}
+
+// ── PARTICLES ─────────────────────────────────────────────────
+function spawnParticles(x, y, color, count) {
+  for (let i=0; i<count; i++) {
+    const a = Math.random()*Math.PI*2, s = 80+Math.random()*230;
+    particles.push({ x,y, vx:Math.cos(a)*s, vy:Math.sin(a)*s-120,
+      r:4+Math.random()*7, color, alpha:1, life:0, maxLife:0.45+Math.random()*0.4 });
+  }
+}
+
+function updateParticles(dt) {
+  for (let i=particles.length-1; i>=0; i--) {
+    const p=particles[i]; p.life+=dt;
+    p.x+=p.vx*dt; p.y+=p.vy*dt; p.vy+=440*dt;
+    p.alpha=1-p.life/p.maxLife;
+    if (p.alpha<=0) { particles.splice(i,1); continue; }
+    ctx.save(); ctx.globalAlpha=p.alpha;
+    ctx.beginPath(); ctx.arc(p.x,p.y,p.r,0,Math.PI*2);
+    ctx.fillStyle=p.color; ctx.fill(); ctx.restore();
+  }
+}
+
+// ── SLASH TRAIL ───────────────────────────────────────────────
+function drawSlashTrail() {
+  if (!handDetected || fingerTrail.length<3) return;
+  const now=Date.now();
+  const pts=fingerTrail.filter(p=>now-p.t<230);
+  if (pts.length<2) return;
+  ctx.save(); ctx.lineCap='round'; ctx.lineJoin='round';
+  for (let i=1; i<pts.length; i++) {
+    const t=i/pts.length, spd=pts[i].speed;
+    ctx.beginPath();
+    ctx.moveTo(pts[i-1].x,pts[i-1].y); ctx.lineTo(pts[i].x,pts[i].y);
+    ctx.lineWidth=Math.min(spd*0.15,14)*t;
+    const rr=Math.min(255,120+spd*3), gg=Math.min(255,160+spd*2);
+    ctx.strokeStyle=`rgba(${rr},${gg},255,${t*0.92})`; ctx.stroke();
+    ctx.lineWidth=Math.min(spd*0.15,14)*t*3.5;
+    ctx.strokeStyle=`rgba(200,220,255,${t*0.13})`; ctx.stroke();
+  }
+  ctx.restore();
+}
+
+// ── FLOATING TEXTS ────────────────────────────────────────────
+function drawFloatingTexts(dt) {
+  for (let i=floatingTexts.length-1; i>=0; i--) {
+    const t=floatingTexts[i]; t.life+=dt; t.y+=t.vy*dt;
+    t.alpha=Math.max(0,1-t.life*1.8);
+    if (t.alpha<=0) { floatingTexts.splice(i,1); continue; }
+    ctx.save(); ctx.globalAlpha=t.alpha;
+    ctx.font=`900 ${t.size}px Orbitron,monospace`;
+    ctx.textAlign='center'; ctx.fillStyle=t.color;
+    ctx.shadowColor=t.color; ctx.shadowBlur=18;
+    ctx.fillText(t.text,t.x,t.y); ctx.restore();
+  }
+}
+
+// ── LIVES ─────────────────────────────────────────────────────
+function loseLife() { lives=Math.max(0,lives-1); combo=1; updateHUD(); if(lives<=0) endGame(); }
+function showMiss(x,y) { floatingTexts.push({x,y,text:'MISS!',color:'#ff4444',alpha:1,vy:-65,size:30,life:0}); }
+function endGame() {
+  gameState='gameover'; cancelAnimationFrame(frameId);
+  if(score>bestScore) bestScore=score;
+  document.getElementById('finalScore').textContent=score;
+  document.getElementById('bestScore').textContent=bestScore;
+  document.getElementById('gameOverScreen').classList.remove('hidden');
+}
+function shakeScreen() {
+  const gc=document.getElementById('gameContainer');
+  gc.style.animation='shake 0.4s ease';
+  setTimeout(()=>gc.style.animation='',400);
+}
+function updateHUD() {
+  document.getElementById('scoreVal').textContent=score;
+  document.getElementById('comboVal').textContent=`x${combo}`;
+  document.getElementById('livesVal').textContent=['❤️','❤️','❤️'].map((h,i)=>i<lives?h:'🖤').join('');
+}
+function showComboPopup(c) {
+  const el=document.getElementById('comboDisplay');
+  el.innerHTML=`<div style="font-size:${Math.min(4+c*0.5,8)}vw;color:${c>=7?'#ff4444':'#ffd700'};text-shadow:0 0 30px currentColor;font-family:Orbitron,monospace;font-weight:900">COMBO ×${c}!</div>`;
+  el.classList.remove('show'); void el.offsetWidth; el.classList.add('show');
+}
+
+initCamera();
+</script>
+</body>
+</html>
